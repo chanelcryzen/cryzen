@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from './supabase';
+import LandingPage from './LandingPage';
 
 export default function App() {
   const [session, setSession] = useState(null);
   const [email,setEmail]=useState(''); const [password,setPassword]=useState('');
+  const [showAuth,setShowAuth]=useState(false);
   const [name,setName]=useState(''); const [register,setRegister]=useState(false);
   const [profile,setProfile]=useState(null); const [users,setUsers]=useState([]);
   const [selected,setSelected]=useState(null); const [messages,setMessages]=useState([]);
@@ -29,6 +31,7 @@ export default function App() {
   }
   async function authSubmit(e){
     e.preventDefault(); setNotice('');
+    if(!supabase){setNotice('Login belum aktif: konfigurasi Supabase belum dipasang.');return;}
     if(register){
       const {error}=await supabase.auth.signUp({email,password,options:{data:{full_name:name, name}}});
       setNotice(error?error.message:'Pendaftaran terkirim. Tunggu persetujuan admin.');
@@ -99,8 +102,8 @@ export default function App() {
     return ()=>supabase.removeChannel(channel);
   },[session,pc]);
   function hangup(){pc?.close();localStream?.getTracks().forEach(t=>t.stop());setPc(null);setLocalStream(null);setRemoteStream(null);setCallState('');setIncoming(null)}
-  if(!supabase)return <main className="center"><section className="panel"><h1>CRYZEN</h1><p>Konfigurasi Supabase belum diisi. Salin .env.example menjadi .env lalu isi URL dan publishable key proyek kamu.</p></section></main>;
-  if(!session)return <main className="center"><form className="panel" onSubmit={authSubmit}><div className="logo">C</div><h1>CRYZEN</h1><p>CONNECT • CREATE • COMMUNITY</p>{register&&<input placeholder="Nama" value={name} onChange={e=>setName(e.target.value)} required/>}<input type="email" placeholder="Email" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Kata sandi" value={password} onChange={e=>setPassword(e.target.value)} required/><button>{register?'Daftar':'Masuk'}</button><a onClick={()=>setRegister(!register)}>{register?'Sudah punya akun? Masuk':'Belum punya akun? Daftar'}</a>{notice&&<small>{notice}</small>}</form></main>;
+  if(!session && !showAuth) return <LandingPage onLogin={()=>{setRegister(false);setShowAuth(true)}} onRegister={()=>{setRegister(true);setShowAuth(true)}} />;
+  if(!session)return <main className="center"><form className="panel" onSubmit={authSubmit}><a onClick={()=>setShowAuth(false)}>← Kembali ke beranda</a><div className="logo">C</div><h1>CRYZEN</h1><p>CONNECT • CREATE • COMMUNITY</p>{register&&<input placeholder="Nama" value={name} onChange={e=>setName(e.target.value)} required/>}<input type="email" placeholder="Email" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Kata sandi" value={password} onChange={e=>setPassword(e.target.value)} required/><button>{register?'Daftar':'Masuk'}</button><a onClick={()=>setRegister(!register)}>{register?'Sudah punya akun? Masuk':'Belum punya akun? Daftar'}</a>{notice&&<small>{notice}</small>}</form></main>;
   if(!profile)return <main className="center"><section className="panel"><h1>CRYZEN</h1><p>Memuat profil…</p></section></main>;
   if(!(profile.is_approved||profile.status==='approved') && profile.role!=='admin')return <main className="center"><section className="panel"><h1>Menunggu persetujuan</h1><p>Akun kamu sedang menunggu persetujuan admin.</p><button onClick={()=>supabase.auth.signOut()}>Keluar</button></section></main>;
   return <main className="app"><header><div className="brand">CRYZEN<span> / COMMUNITY</span></div><button className="ghost" onClick={()=>supabase.auth.signOut()}>Keluar</button></header>
