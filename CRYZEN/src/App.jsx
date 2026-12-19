@@ -7,7 +7,7 @@ export default function App() {
   const [email,setEmail]=useState(''); const [password,setPassword]=useState('');
   const [showAuth,setShowAuth]=useState(false);
   const [name,setName]=useState(''); const [register,setRegister]=useState(false);
-  const [profile,setProfile]=useState(null); const [users,setUsers]=useState([]);
+  const [profile,setProfile]=useState(null); const [users,setUsers]=useState([]); const [pendingUsers,setPendingUsers]=useState([]);
   const [selected,setSelected]=useState(null); const [messages,setMessages]=useState([]);
   const [draft,setDraft]=useState(''); const [notice,setNotice]=useState('');
   const [incoming,setIncoming]=useState(null); const [callState,setCallState]=useState('');
@@ -24,10 +24,19 @@ export default function App() {
   async function loadProfile(){
     const {data}=await supabase.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
     setProfile(data);
-    if(data?.is_approved || data?.status==='approved') {
-      const {data:rows}=await supabase.from('profiles').select('*').neq('id',session.user.id);
-      setUsers(rows||[]);
+    if(data?.role==='admin') {
+      const {data:pending}=await supabase.from('profiles').select('*').eq('status','pending').order('created_at');
+      const {data:rows}=await supabase.from('profiles').select('*').neq('id',session.user.id).eq('status','approved');
+      setPendingUsers(pending||[]); setUsers(rows||[]);
+    } else if(data?.status==='approved') {
+      const {data:rows}=await supabase.from('profiles').select('*').neq('id',session.user.id).eq('status','approved');
+      setUsers(rows||[]); setPendingUsers([]);
     }
+  }
+  async function reviewMember(id,status){
+    const {error}=await supabase.from('profiles').update({status}).eq('id',id);
+    if(error){setNotice(error.message);return;}
+    await loadProfile(); setNotice(status==='approved'?'Anggota diterima.':'Pendaftaran ditolak.');
   }
   async function authSubmit(e){
     e.preventDefault(); setNotice('');
@@ -107,7 +116,7 @@ export default function App() {
   if(!profile)return <main className="center"><section className="panel"><h1>CRYZEN</h1><p>Memuat profil…</p></section></main>;
   if(!(profile.is_approved||profile.status==='approved') && profile.role!=='admin')return <main className="center"><section className="panel"><h1>Menunggu persetujuan</h1><p>Akun kamu sedang menunggu persetujuan admin.</p><button onClick={()=>supabase.auth.signOut()}>Keluar</button></section></main>;
   return <main className="app"><header><div className="brand">CRYZEN<span> / COMMUNITY</span></div><button className="ghost" onClick={()=>supabase.auth.signOut()}>Keluar</button></header>
-    <div className="layout"><aside className="panel"><h2>Anggota</h2>{profile.role==='admin'&&<p className="hint">Panel admin lanjutan dapat ditambahkan setelah struktur profil dikonfirmasi.</p>}{users.map(u=><button className="user" key={u.id} onClick={()=>openChat(u)}>{u.full_name||u.name||u.email||'Anggota'}</button>)}</aside>
+    <div className="layout"><aside className="panel"><h2>Anggota</h2>{profile.role==='admin'&&<section className="admin-queue"><h3>Persetujuan anggota ({pendingUsers.length})</h3>{pendingUsers.length===0?<p className="hint">Tidak ada pendaftar baru.</p>:pendingUsers.map(u=><div className="pending-user" key={u.id}><span>{u.full_name||u.email||'Pendaftar'}</span><div><button onClick={()=>reviewMember(u.id,'approved')}>Terima</button><button className="ghost" onClick={()=>reviewMember(u.id,'rejected')}>Tolak</button></div></div>)}</section>}{users.map(u=><button className="user" key={u.id} onClick={()=>openChat(u)}>{u.full_name||u.name||u.email||'Anggota'}</button>)}</aside>
     <section className="panel chat"><h2>{selected?(selected.full_name||selected.name||'Chat anggota'):'Pesan pribadi'}</h2>{!selected?<p className="hint">Pilih anggota untuk mulai chat.</p>:<><div className="messages">{messages.map(m=><div className={'bubble '+(m.sender_id===session.user.id?'mine':'')} key={m.id}>{m.content}</div>)}</div><div className="callbar"><button onClick={()=>startCall(false)}>☎ Suara</button><button onClick={()=>startCall(true)}>▣ Video</button>{callState&&<span>{callState}</span>}</div><form className="send" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Tulis pesan…"/><button>Kirim</button></form></>}</section></div>
     {incoming&&<div className="modal"><section className="panel"><h3>Panggilan masuk</h3><p>Anggota menghubungi kamu.</p><button onClick={answerCall}>Terima</button><button className="ghost" onClick={()=>setIncoming(null)}>Tolak</button></section></div>}
     {callState&&<div className="videos"><video autoPlay playsInline muted ref={el=>{if(el&&localStream)el.srcObject=localStream}}/><video autoPlay playsInline ref={el=>{if(el&&remoteStream)el.srcObject=remoteStream}}/><button onClick={hangup}>Akhiri panggilan</button></div>}
