@@ -98,9 +98,15 @@ $$;
 
 create or replace function public.is_conversation_member(cid uuid)
 returns boolean language sql stable security definer set search_path=public
-as $$
+as $
   select exists(select 1 from public.conversations c where c.id=cid and auth.uid() in (c.user1,c.user2));
-$$;
+$;
+
+create or replace function public.is_group_member(gid uuid)
+returns boolean language sql stable security definer set search_path=public
+as $
+  select exists(select 1 from public.group_members gm where gm.group_id=gid and gm.user_id=auth.uid());
+$;
 
 alter table public.profiles enable row level security;
 alter table public.conversations enable row level security;
@@ -113,10 +119,6 @@ alter table public.call_signals enable row level security;
 drop policy if exists "profiles read self or approved directory" on public.profiles;
 create policy "profiles read self or approved directory" on public.profiles for select to authenticated
 using (id=auth.uid() or (public.is_approved_user() and (status='approved' or role='admin')) or public.is_admin());
-drop policy if exists "users update own basic profile" on public.profiles;
-create policy "users update own basic profile" on public.profiles for update to authenticated
-using (id=auth.uid() or public.is_admin())
-with check ((id=auth.uid() and role='member' and status in ('pending','approved','rejected')) or public.is_admin());
 drop policy if exists "admin manage profiles" on public.profiles;
 create policy "admin manage profiles" on public.profiles for all to authenticated using(public.is_admin()) with check(public.is_admin());
 
@@ -136,22 +138,22 @@ with check(public.is_approved_user() and sender_id=auth.uid() and public.is_conv
 
 drop policy if exists "approved users read groups" on public.groups;
 create policy "approved users read groups" on public.groups for select to authenticated
-using(public.is_approved_user() and exists(select 1 from public.group_members gm where gm.group_id=id and gm.user_id=auth.uid()));
+using(public.is_approved_user() and public.is_group_member(id));
 drop policy if exists "approved users create groups" on public.groups;
 create policy "approved users create groups" on public.groups for insert to authenticated
 with check(public.is_approved_user() and created_by=auth.uid());
 drop policy if exists "group members read membership" on public.group_members;
 create policy "group members read membership" on public.group_members for select to authenticated
-using(public.is_approved_user() and exists(select 1 from public.group_members gm where gm.group_id=group_id and gm.user_id=auth.uid()));
+using(public.is_approved_user() and public.is_group_member(group_id));
 drop policy if exists "group owner adds members" on public.group_members;
 create policy "group owner adds members" on public.group_members for insert to authenticated
-with check(public.is_approved_user() and (user_id=auth.uid() or exists(select 1 from public.group_members gm where gm.group_id=group_id and gm.user_id=auth.uid() and gm.member_role in ('owner','admin'))));
+with check(public.is_approved_user() and (user_id=auth.uid() or public.is_admin() or exists(select 1 from public.group_members gm where gm.group_id=group_id and gm.user_id=auth.uid() and gm.member_role in ('owner','admin'))));
 drop policy if exists "group members read group messages" on public.group_messages;
 create policy "group members read group messages" on public.group_messages for select to authenticated
-using(public.is_approved_user() and exists(select 1 from public.group_members gm where gm.group_id=group_id and gm.user_id=auth.uid()));
+using(public.is_approved_user() and public.is_group_member(group_id));
 drop policy if exists "group members send group messages" on public.group_messages;
 create policy "group members send group messages" on public.group_messages for insert to authenticated
-with check(public.is_approved_user() and sender_id=auth.uid() and exists(select 1 from public.group_members gm where gm.group_id=group_id and gm.user_id=auth.uid()));
+with check(public.is_approved_user() and sender_id=auth.uid() and public.is_group_member(group_id));
 
 drop policy if exists "call participants read signals" on public.call_signals;
 create policy "call participants read signals" on public.call_signals for select to authenticated
