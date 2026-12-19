@@ -188,3 +188,9 @@ using(bucket_id='cryzen-files' and public.is_approved_user());
 
 -- After registering your own account, run this once to make it the first admin:
 -- update public.profiles set role='admin', status='approved' where email='YOUR_EMAIL_HERE';
+
+do $$
+begin
+  alter publication supabase_realtime add table public.group_messages;
+exception when duplicate_object then null;
+end $$;
