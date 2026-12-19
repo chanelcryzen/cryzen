@@ -1,124 +1,170 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabase';
 import LandingPage from './LandingPage';
 
 export default function App() {
-  const [session, setSession] = useState(null);
-  const [email,setEmail]=useState(''); const [password,setPassword]=useState('');
-  const [showAuth,setShowAuth]=useState(false);
-  const [name,setName]=useState(''); const [register,setRegister]=useState(false);
-  const [profile,setProfile]=useState(null); const [users,setUsers]=useState([]); const [pendingUsers,setPendingUsers]=useState([]);
-  const [selected,setSelected]=useState(null); const [messages,setMessages]=useState([]);
-  const [draft,setDraft]=useState(''); const [notice,setNotice]=useState('');
-  const [incoming,setIncoming]=useState(null); const [callState,setCallState]=useState('');
-  const [pc,setPc]=useState(null); const [localStream,setLocalStream]=useState(null);
-  const [remoteStream,setRemoteStream]=useState(null);
+  const [session,setSession]=useState(null),[profile,setProfile]=useState(null);
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[name,setName]=useState('');
+  const [showAuth,setShowAuth]=useState(false),[register,setRegister]=useState(false);
+  const [users,setUsers]=useState([]),[pendingUsers,setPendingUsers]=useState([]),[groups,setGroups]=useState([]);
+  const [selected,setSelected]=useState(null),[chatType,setChatType]=useState('private');
+  const [messages,setMessages]=useState([]),[draft,setDraft]=useState(''),[search,setSearch]=useState('');
+  const [groupName,setGroupName]=useState(''),[notice,setNotice]=useState('');
+  const [incoming,setIncoming]=useState(null),[callState,setCallState]=useState('');
+  const [pc,setPc]=useState(null),[localStream,setLocalStream]=useState(null),[remoteStream,setRemoteStream]=useState(null);
+  const [muted,setMuted]=useState(false),[cameraOff,setCameraOff]=useState(false);
+  const channelRef=useRef(null),peerRef=useRef(null),localRef=useRef(null),remoteRef=useRef(null),pendingIce=useRef([]);
 
-  useEffect(()=> {
-    if (!supabase) return;
+  useEffect(()=>{
+    if(!supabase)return;
     supabase.auth.getSession().then(({data})=>setSession(data.session));
     const {data:{subscription}}=supabase.auth.onAuthStateChange((_e,s)=>setSession(s));
     return ()=>subscription.unsubscribe();
   },[]);
-  useEffect(()=>{ if(session) loadProfile(); else {setProfile(null);setUsers([])} },[session]);
+  useEffect(()=>{if(session)loadProfile();else{setProfile(null);setUsers([]);setGroups([])}},[session]);
   async function loadProfile(){
-    const {data}=await supabase.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
-    setProfile(data);
-    if(data?.role==='admin') {
-      const {data:pending}=await supabase.from('profiles').select('*').eq('status','pending').order('created_at');
-      const {data:rows}=await supabase.from('profiles').select('*').neq('id',session.user.id).eq('status','approved');
-      setPendingUsers(pending||[]); setUsers(rows||[]);
-    } else if(data?.status==='approved') {
-      const {data:rows}=await supabase.from('profiles').select('*').neq('id',session.user.id).eq('status','approved');
-      setUsers(rows||[]); setPendingUsers([]);
+    const {data,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
+    if(error){setNotice(error.message);return} setProfile(data);
+    if(data && (data.role==='admin'||data.status==='approved')){
+      const {data:rows}=await supabase.from('profiles').select('*').neq('id',session.user.id).eq('status','approved').order('full_name');
+      setUsers(rows||[]);
+      if(data.role==='admin'){const {data:p}=await supabase.from('profiles').select('*').eq('status','pending').order('created_at');setPendingUsers(p||[])}
+      const {data:membership}=await supabase.from('group_members').select('group_id, groups(id,name,description,created_at)').eq('user_id',session.user.id);
+      setGroups((membership||[]).map(x=>x.groups).filter(Boolean));
     }
   }
   async function reviewMember(id,status){
     const {error}=await supabase.from('profiles').update({status}).eq('id',id);
-    if(error){setNotice(error.message);return;}
-    await loadProfile(); setNotice(status==='approved'?'Anggota diterima.':'Pendaftaran ditolak.');
+    if(error)setNotice(error.message);else{await loadProfile();setNotice(status==='approved'?'Anggota diterima.':'Pendaftaran ditolak.')}
   }
   async function authSubmit(e){
-    e.preventDefault(); setNotice('');
-    if(!supabase){setNotice('Login belum aktif: konfigurasi Supabase belum dipasang.');return;}
+    e.preventDefault();setNotice('');
+    if(!supabase){setNotice('Login belum aktif. Supabase belum dikonfigurasi.');return}
     if(register){
-      const {error}=await supabase.auth.signUp({email,password,options:{data:{full_name:name, name}}});
+      const {error}=await supabase.auth.signUp({email,password,options:{data:{full_name:name,name}}});
       setNotice(error?error.message:'Pendaftaran terkirim. Tunggu persetujuan admin.');
-    } else {
-      const {error}=await supabase.auth.signInWithPassword({email,password});
-      if(error)setNotice(error.message);
-    }
+    }else{const {error}=await supabase.auth.signInWithPassword({email,password});if(error)setNotice(error.message)}
+  }
+  async function cleanupChat(){
+    if(channelRef.current){await supabase.removeChannel(channelRef.current);channelRef.current=null}
+    setSelected(null);setMessages([]);
   }
   async function openChat(user){
-    setSelected(user);
-    const {data:mine}=await supabase.from('conversations').select('*').or(
-      `and(user1.eq.${session.user.id},user2.eq.${user.id}),and(user1.eq.${user.id},user2.eq.${session.user.id})`
-    ).maybeSingle();
-    let conv=mine;
-    if(!conv){
-      const {data,error}=await supabase.from('conversations').insert({user1:session.user.id,user2:user.id}).select().single();
-      if(error){setNotice(error.message);return;} conv=data;
-    }
+    if(channelRef.current){await supabase.removeChannel(channelRef.current);channelRef.current=null}
+    setChatType('private');setSelected(user);setMessages([]);
+    const uid=session.user.id;
+    let {data:conv,error}=await supabase.from('conversations').select('*').or('and(user1.eq.'+uid+',user2.eq.'+user.id+'),and(user1.eq.'+user.id+',user2.eq.'+uid+')').limit(1).maybeSingle();
+    if(error){setNotice(error.message);return}
+    if(!conv){const {data:newConv,error:createError}=await supabase.from('conversations').insert({user1:uid,user2:user.id}).select().single();if(createError){setNotice(createError.message);return}conv=newConv}
+    setSelected({...user,conversation_id:conv.id});
     const {data}=await supabase.from('messages').select('*').eq('conversation_id',conv.id).order('created_at');
     setMessages(data||[]);
-    supabase.channel('chat-'+conv.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:`conversation_id=eq.${conv.id}`},payload=>setMessages(m=>[...m,payload.new])).subscribe();
-    setSelected({...user,conversation_id:conv.id});
+    channelRef.current=supabase.channel('private-chat-'+conv.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:'conversation_id=eq.'+conv.id},p=>setMessages(m=>m.some(x=>x.id===p.new.id)?m:m.concat(p.new))).subscribe();
+  }
+  async function openGroup(group){
+    if(channelRef.current){await supabase.removeChannel(channelRef.current);channelRef.current=null}
+    setChatType('group');setSelected(group);setMessages([]);
+    const {data}=await supabase.from('group_messages').select('*').eq('group_id',group.id).order('created_at');
+    setMessages(data||[]);
+    channelRef.current=supabase.channel('group-chat-'+group.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'group_messages',filter:'group_id=eq.'+group.id},p=>setMessages(m=>m.some(x=>x.id===p.new.id)?m:m.concat(p.new))).subscribe();
+  }
+  async function createGroup(e){
+    e.preventDefault();if(!groupName.trim())return;
+    const {data,error}=await supabase.from('groups').insert({name:groupName.trim(),created_by:session.user.id}).select().single();
+    if(error){setNotice(error.message);return}
+    const {error:memberError}=await supabase.from('group_members').insert({group_id:data.id,user_id:session.user.id,member_role:'owner'});
+    if(memberError){setNotice('Grup dibuat, tetapi gagal menambahkan pemilik: '+memberError.message);return}
+    setGroupName('');await loadProfile();openGroup(data);setNotice('Grup berhasil dibuat.');
+  }
+  async function addAllApprovedMembers(){
+    if(!selected||chatType!=='group')return;
+    const existing=await supabase.from('group_members').select('user_id').eq('group_id',selected.id);
+    const have=new Set((existing.data||[]).map(x=>x.user_id));
+    const additions=users.filter(u=>!have.has(u.id)).map(u=>({group_id:selected.id,user_id:u.id,member_role:'member'}));
+    if(!additions.length){setNotice('Semua anggota sudah ada di grup.');return}
+    const {error}=await supabase.from('group_members').insert(additions);
+    setNotice(error?error.message:additions.length+' anggota ditambahkan.');
   }
   async function sendMessage(e){
-    e.preventDefault(); if(!draft.trim()||!selected?.conversation_id)return;
-    const {error}=await supabase.from('messages').insert({conversation_id:selected.conversation_id,sender_id:session.user.id,content:draft.trim()});
-    if(error)setNotice(error.message); else setDraft('');
+    e.preventDefault();if(!selected)return;
+    const content=draft.trim();if(!content)return;
+    const table=chatType==='group'?'group_messages':'messages';
+    const payload=chatType==='group'?{group_id:selected.id,sender_id:session.user.id,content}:{conversation_id:selected.conversation_id,sender_id:session.user.id,content};
+    const {error}=await supabase.from(table).insert(payload);
+    if(error)setNotice(error.message);else setDraft('');
   }
-  async function startCall(video=true){
-    try {
+  async function uploadAttachment(e){
+    const file=e.target.files&&e.target.files[0];e.target.value='';if(!file||!selected)return;
+    if(file.size>50*1024*1024){setNotice('Ukuran file maksimal 50 MB.');return}
+    const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+    const path=session.user.id+'/'+Date.now()+'-'+safeName;
+    const {error:uploadError}=await supabase.storage.from('cryzen-files').upload(path,file,{upsert:false});
+    if(uploadError){setNotice(uploadError.message);return}
+    const {data:signed,error:signedError}=await supabase.storage.from('cryzen-files').createSignedUrl(path,60*60*24*7);
+    if(signedError){setNotice(signedError.message);return}
+    const payload=chatType==='group'?{group_id:selected.id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:file.name}:{conversation_id:selected.conversation_id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:file.name};
+    const {error}=await supabase.from(chatType==='group'?'group_messages':'messages').insert(payload);
+    if(error)setNotice(error.message);
+  }
+  async function startCall(video){
+    if(chatType!=='private'||!selected?.conversation_id){setNotice('Panggilan grup akan diaktifkan setelah layanan panggilan grup terhubung.');return}
+    try{
       const stream=await navigator.mediaDevices.getUserMedia({audio:true,video});
       const peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+      peerRef.current=peer;localRef.current=stream;setPc(peer);setLocalStream(stream);
       stream.getTracks().forEach(t=>peer.addTrack(t,stream));
-      peer.ontrack=e=>setRemoteStream(e.streams[0]);
-      peer.onicecandidate=async e=>{
-        if(e.candidate && selected?.conversation_id) await supabase.from('call_signals').insert({
-          conversation_id:selected.conversation_id, sender_id:session.user.id,
-          recipient_id:selected.id, signal:{type:'ice',candidate:e.candidate}
-        });
-      };
-      setPc(peer);setLocalStream(stream);
-      const offer=await peer.createOffer(); await peer.setLocalDescription(offer);
-      await supabase.from('call_signals').insert({conversation_id:selected.conversation_id,sender_id:session.user.id,recipient_id:selected.id,signal:{type:'offer',sdp:offer}});
-      setCallState(video?'Memanggil video…':'Memanggil suara…');
-    } catch(err){setNotice('Panggilan gagal: '+err.message)}
+      peer.ontrack=e=>{remoteRef.current=e.streams[0];setRemoteStream(e.streams[0])};
+      peer.onicecandidate=e=>{if(e.candidate)supabase.from('call_signals').insert({conversation_id:selected.conversation_id,sender_id:session.user.id,recipient_id:selected.id,signal:{type:'ice',candidate:e.candidate}})};
+      const offer=await peer.createOffer();await peer.setLocalDescription(offer);
+      const {error}=await supabase.from('call_signals').insert({conversation_id:selected.conversation_id,sender_id:session.user.id,recipient_id:selected.id,signal:{type:'offer',sdp:offer.sdp,media:video?'video':'audio'}});
+      if(error)throw error;setCallState(video?'Memanggil video…':'Memanggil suara…');
+    }catch(err){setNotice('Panggilan gagal: '+err.message);hangup()}
   }
   async function answerCall(){
     if(!incoming)return;
     try{
-      const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:true});
+      const video=incoming.signal.media==='video';
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true,video});
       const peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
-      stream.getTracks().forEach(t=>peer.addTrack(t,stream)); peer.ontrack=e=>setRemoteStream(e.streams[0]);
-      const {data}=await supabase.from('call_signals').select('*').eq('id',incoming.id).single();
-      await peer.setRemoteDescription(data.signal);
-      const answer=await peer.createAnswer(); await peer.setLocalDescription(answer);
-      await supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'answer',sdp:answer}});
-      setPc(peer);setLocalStream(stream);setIncoming(null);setCallState('Panggilan tersambung');
-    }catch(err){setNotice('Tidak dapat menerima panggilan: '+err.message)}
+      peerRef.current=peer;localRef.current=stream;setPc(peer);setLocalStream(stream);
+      stream.getTracks().forEach(t=>peer.addTrack(t,stream));
+      peer.ontrack=e=>{remoteRef.current=e.streams[0];setRemoteStream(e.streams[0])};
+      peer.onicecandidate=e=>{if(e.candidate)supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'ice',candidate:e.candidate}})};
+      await peer.setRemoteDescription({type:'offer',sdp:incoming.signal.sdp});
+      const answer=await peer.createAnswer();await peer.setLocalDescription(answer);
+      const {error}=await supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'answer',sdp:answer.sdp}});
+      if(error)throw error;setIncoming(null);setCallState('Panggilan tersambung');
+      for(const candidate of pendingIce.current.splice(0)){try{await peer.addIceCandidate(candidate)}catch{}}
+    }catch(err){setNotice('Tidak dapat menerima panggilan: '+err.message);hangup()}
   }
   useEffect(()=>{
-    if(!session)return;
-    const channel=supabase.channel('cryzen-calls-'+session.user.id)
-      .on('postgres_changes',{event:'INSERT',schema:'public',table:'call_signals',filter:`recipient_id=eq.${session.user.id}`},async p=>{
-        if(p.new.signal?.type==='offer')setIncoming(p.new);
-        if(p.new.signal?.type==='answer' && pc) await pc.setRemoteDescription(p.new.signal);
-        if(p.new.signal?.type==='ice' && pc) try{await pc.addIceCandidate(p.new.signal.candidate)}catch{}
-      }).subscribe();
-    return ()=>supabase.removeChannel(channel);
-  },[session,pc]);
-  function hangup(){pc?.close();localStream?.getTracks().forEach(t=>t.stop());setPc(null);setLocalStream(null);setRemoteStream(null);setCallState('');setIncoming(null)}
-  if(!session && !showAuth) return <LandingPage onLogin={()=>{setRegister(false);setShowAuth(true)}} onRegister={()=>{setRegister(true);setShowAuth(true)}} />;
-  if(!session)return <main className="center"><form className="panel" onSubmit={authSubmit}><a onClick={()=>setShowAuth(false)}>← Kembali ke beranda</a><div className="logo">C</div><h1>CRYZEN</h1><p>CONNECT • CREATE • COMMUNITY</p>{register&&<input placeholder="Nama" value={name} onChange={e=>setName(e.target.value)} required/>}<input type="email" placeholder="Email" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Kata sandi" value={password} onChange={e=>setPassword(e.target.value)} required/><button>{register?'Daftar':'Masuk'}</button><a onClick={()=>setRegister(!register)}>{register?'Sudah punya akun? Masuk':'Belum punya akun? Daftar'}</a>{notice&&<small>{notice}</small>}</form></main>;
+    if(!session||!supabase)return;
+    const ch=supabase.channel('cryzen-calls-'+session.user.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'call_signals',filter:'recipient_id=eq.'+session.user.id},async p=>{
+      const sig=p.new.signal||{};
+      if(sig.type==='offer')setIncoming(p.new);
+      if(sig.type==='answer'&&peerRef.current){try{await peerRef.current.setRemoteDescription({type:'answer',sdp:sig.sdp});setCallState('Panggilan tersambung');for(const c of pendingIce.current.splice(0)){try{await peerRef.current.addIceCandidate(c)}catch{}}}catch(e){setNotice('Koneksi panggilan gagal: '+e.message)}}
+      if(sig.type==='ice'){if(peerRef.current?.remoteDescription){try{await peerRef.current.addIceCandidate(sig.candidate)}catch{}}else pendingIce.current.push(sig.candidate)}
+    }).subscribe();
+    return ()=>{supabase.removeChannel(ch)};
+  },[session]);
+  function hangup(){
+    if(peerRef.current)peerRef.current.close();
+    if(localRef.current)localRef.current.getTracks().forEach(t=>t.stop());
+    peerRef.current=null;localRef.current=null;remoteRef.current=null;pendingIce.current=[];
+    setPc(null);setLocalStream(null);setRemoteStream(null);setCallState('');setIncoming(null);setMuted(false);setCameraOff(false);
+  }
+  function toggleMute(){const next=!muted;localStream?.getAudioTracks().forEach(t=>t.enabled=!next);setMuted(next)}
+  function toggleCamera(){const next=!cameraOff;localStream?.getVideoTracks().forEach(t=>t.enabled=!next);setCameraOff(next)}
+  const visibleMessages=useMemo(()=>messages.filter(m=>!search||((m.content||'')+' '+(m.attachment_name||'')).toLowerCase().includes(search.toLowerCase())),[messages,search]);
+  if(!session&&!showAuth)return <LandingPage onLogin={()=>{setRegister(false);setShowAuth(true)}} onRegister={()=>{setRegister(true);setShowAuth(true)}}/>;
+  if(!session)return <main className="center"><form className="panel" onSubmit={authSubmit}><a onClick={()=>setShowAuth(false)}>← Kembali ke beranda</a><div className="logo">C</div><h1>CRYZEN</h1><p>CONNECT • CREATE • COMMUNITY</p>{register&&<input placeholder="Nama lengkap" value={name} onChange={e=>setName(e.target.value)} required/>}<input type="email" placeholder="Email" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Kata sandi" value={password} onChange={e=>setPassword(e.target.value)} required/><button>{register?'Daftar':'Masuk'}</button><a onClick={()=>setRegister(!register)}>{register?'Sudah punya akun? Masuk':'Belum punya akun? Daftar'}</a>{notice&&<small>{notice}</small>}</form></main>;
   if(!profile)return <main className="center"><section className="panel"><h1>CRYZEN</h1><p>Memuat profil…</p></section></main>;
-  if(!(profile.is_approved||profile.status==='approved') && profile.role!=='admin')return <main className="center"><section className="panel"><h1>Menunggu persetujuan</h1><p>Akun kamu sedang menunggu persetujuan admin.</p><button onClick={()=>supabase.auth.signOut()}>Keluar</button></section></main>;
+  if(profile.status!=='approved'&&profile.role!=='admin')return <main className="center"><section className="panel"><h1>{profile.status==='rejected'?'Pendaftaran ditolak':'Menunggu persetujuan'}</h1><p>{profile.status==='rejected'?'Silakan hubungi admin CRYZEN.':'Akun kamu sedang menunggu persetujuan admin.'}</p><button onClick={()=>supabase.auth.signOut()}>Keluar</button></section></main>;
   return <main className="app"><header><div className="brand">CRYZEN<span> / COMMUNITY</span></div><button className="ghost" onClick={()=>supabase.auth.signOut()}>Keluar</button></header>
-    <div className="layout"><aside className="panel"><h2>Anggota</h2>{profile.role==='admin'&&<section className="admin-queue"><h3>Persetujuan anggota ({pendingUsers.length})</h3>{pendingUsers.length===0?<p className="hint">Tidak ada pendaftar baru.</p>:pendingUsers.map(u=><div className="pending-user" key={u.id}><span>{u.full_name||u.email||'Pendaftar'}</span><div><button onClick={()=>reviewMember(u.id,'approved')}>Terima</button><button className="ghost" onClick={()=>reviewMember(u.id,'rejected')}>Tolak</button></div></div>)}</section>}{users.map(u=><button className="user" key={u.id} onClick={()=>openChat(u)}>{u.full_name||u.name||u.email||'Anggota'}</button>)}</aside>
-    <section className="panel chat"><h2>{selected?(selected.full_name||selected.name||'Chat anggota'):'Pesan pribadi'}</h2>{!selected?<p className="hint">Pilih anggota untuk mulai chat.</p>:<><div className="messages">{messages.map(m=><div className={'bubble '+(m.sender_id===session.user.id?'mine':'')} key={m.id}>{m.content}</div>)}</div><div className="callbar"><button onClick={()=>startCall(false)}>☎ Suara</button><button onClick={()=>startCall(true)}>▣ Video</button>{callState&&<span>{callState}</span>}</div><form className="send" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Tulis pesan…"/><button>Kirim</button></form></>}</section></div>
-    {incoming&&<div className="modal"><section className="panel"><h3>Panggilan masuk</h3><p>Anggota menghubungi kamu.</p><button onClick={answerCall}>Terima</button><button className="ghost" onClick={()=>setIncoming(null)}>Tolak</button></section></div>}
-    {callState&&<div className="videos"><video autoPlay playsInline muted ref={el=>{if(el&&localStream)el.srcObject=localStream}}/><video autoPlay playsInline ref={el=>{if(el&&remoteStream)el.srcObject=remoteStream}}/><button onClick={hangup}>Akhiri panggilan</button></div>}
-    {notice&&<div className="toast">{notice}</div>}</main>;
+    <div className="layout"><aside className="panel sidebar"><h2>Chat</h2><h3>Anggota</h3>{profile.role==='admin'&&<section className="admin-queue"><h3>Persetujuan ({pendingUsers.length})</h3>{pendingUsers.map(u=><div className="pending-user" key={u.id}><span>{u.full_name||u.email||'Pendaftar'}</span><div><button onClick={()=>reviewMember(u.id,'approved')}>Terima</button><button className="ghost" onClick={()=>reviewMember(u.id,'rejected')}>Tolak</button></div></div>)}</section>}{users.map(u=><button className="user" key={u.id} onClick={()=>openChat(u)}>{u.full_name||u.name||u.email||'Anggota'}</button>)}<h3>Grup</h3>{groups.map(g=><button className="user" key={g.id} onClick={()=>openGroup(g)}>👥 {g.name}</button>)}<form className="new-group" onSubmit={createGroup}><input value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Nama grup baru"/><button disabled={!groupName.trim()}>＋ Buat grup</button></form></aside>
+    <section className="panel chat"><div className="chat-heading"><div><h2>{selected?(selected.full_name||selected.name||selected.name||'Chat'):'Pesan'}</h2><small>{selected?(chatType==='group'?'Grup CRYZEN':'Chat pribadi'):'Pilih anggota atau grup'}</small></div>{selected&&chatType==='group'&&<button className="ghost" onClick={addAllApprovedMembers}>＋ Tambah anggota</button>}</div>
+      {!selected?<p className="hint">Pilih anggota atau grup untuk mulai mengobrol.</p>:<><input className="search-messages" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cari pesan…"/><div className="messages">{visibleMessages.map(m=><div className={'bubble '+(m.sender_id===session.user.id?'mine':'')} key={m.id}>{m.content&&<div>{m.content}</div>}{m.attachment_url&&<a href={m.attachment_url} target="_blank" rel="noreferrer">📎 {m.attachment_name||'Buka lampiran'}</a>}<small>{new Date(m.created_at).toLocaleString('id-ID',{hour:'2-digit',minute:'2-digit'})}</small></div>)}</div><div className="callbar">{chatType==='private'?<><button onClick={()=>startCall(false)}>☎ Suara</button><button onClick={()=>startCall(true)}>▣ Video</button></>:<span className="hint">Panggilan grup: menunggu integrasi layanan media.</span>}{callState&&<span>{callState}</span>}</div><form className="send" onSubmit={sendMessage}><label className="attach-button">＋<input type="file" onChange={uploadAttachment} hidden/></label><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Tulis pesan…"/><button>Kirim</button></form></>}</section></div>
+    {incoming&&<div className="modal"><section className="panel"><h3>Panggilan {incoming.signal.media==='video'?'video':'suara'} masuk</h3><p>Anggota sedang menghubungi kamu.</p><button onClick={answerCall}>Terima</button><button className="ghost" onClick={()=>{supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'reject'}});setIncoming(null)}}>Tolak</button></section></div>}
+    {callState&&<div className="videos"><video autoPlay playsInline muted ref={el=>{if(el&&localStream)el.srcObject=localStream}}/><video autoPlay playsInline ref={el=>{if(el&&remoteStream)el.srcObject=remoteStream}}/><div className="call-controls"><button className="ghost" onClick={toggleMute}>{muted?'Aktifkan mic':'Mute mic'}</button>{localStream?.getVideoTracks().length>0&&<button className="ghost" onClick={toggleCamera}>{cameraOff?'Aktifkan kamera':'Matikan kamera'}</button>}<button onClick={hangup}>Akhiri panggilan</button></div></div>}
+    {notice&&<button className="toast" onClick={()=>setNotice('')}>{notice} ×</button>}</main>;
 }
