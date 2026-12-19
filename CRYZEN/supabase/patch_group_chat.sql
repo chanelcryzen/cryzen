@@ -25,7 +25,7 @@ with check (
   and (
     (user_id=auth.uid() and exists(select 1 from public.groups g where g.id=group_id and g.created_by=auth.uid()))
     or public.is_admin()
-    or exists(select 1 from public.group_members gm where gm.group_id=group_id and gm.user_id=auth.uid() and gm.member_role in ('owner','admin'))
+    or exists(select 1 from public.group_members gm where gm.group_id=public.group_members.group_id and gm.user_id=auth.uid() and gm.member_role in ('owner','admin'))
   )
 );
 
