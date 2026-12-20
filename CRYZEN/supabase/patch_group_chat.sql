@@ -38,5 +38,5 @@ drop policy if exists "approved users read cryzen files" on storage.objects;
 create policy "approved users read cryzen files" on storage.objects for select to authenticated
 using(bucket_id='cryzen-files' and public.is_approved_user());
 
--- Raise the CRYZEN Storage bucket cap to 2 GiB (requires provider plan/API support).
+-- TUS resumable uploads use the same private bucket and approved-member upload policy.\n-- Raise the CRYZEN Storage bucket cap to 2 GiB (requires provider plan/API support).
 update storage.buckets set file_size_limit=2147483648 where id='cryzen-files';
