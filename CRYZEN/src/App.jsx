@@ -95,7 +95,7 @@ export default function App() {
   }
   async function uploadAttachment(e){
     const file=e.target.files&&e.target.files[0];e.target.value='';if(!file||!selected)return;
-    if(file.size>50*1024*1024){setNotice('Ukuran file maksimal 50 MB.');return}
+    if(file.size>2*1024*1024*1024){setNotice('Ukuran file maksimal 2 GB. Pastikan layanan penyimpanan mendukung ukuran ini.');return}
     const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
     const path=session.user.id+'/'+Date.now()+'-'+safeName;
     const {error:uploadError}=await supabase.storage.from('cryzen-files').upload(path,file,{upsert:false});
