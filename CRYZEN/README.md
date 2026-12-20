@@ -58,7 +58,7 @@ A Supabase Edge Function at `supabase/functions/turn-credentials/index.ts` issue
 supabase functions deploy turn-credentials
 supabase secrets set TURN_URLS="turn:your-turn-host:3478?transport=udp,turn:your-turn-host:3478?transport=tcp, turns:your-turn-host:5349?transport=tcp" TURN_SHARED_SECRET="YOUR_COTURN_STATIC_AUTH_SECRET"
 ```
-Replace the example host and secret with credentials from a TURN provider you control. Until configured, calls fall back to STUN and may fail on restrictive networks. Group calls still require a separate SFU service and are not enabled by this TURN function.
+Replace the example host and secret with credentials from a TURN provider you control. Until configured, calls fall back to STUN and may fail on restrictive networks. Group calls use the separate LiveKit SFU integration described below.
 
 
 ## Group voice/video calls (LiveKit)
