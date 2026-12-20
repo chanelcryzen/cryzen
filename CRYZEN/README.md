@@ -36,3 +36,7 @@ Antarmuka CRYZEN membatasi ukuran file per lampiran hingga 2 GiB (2,147,483,648 
 - Video media biasa: batas 100 MB untuk koneksi yang terdeteksi cepat atau 64 MB untuk koneksi yang terdeteksi lambat (deteksi memakai Network Information API bila tersedia; jika tidak tersedia, default 100 MB).
 - Fitur Status/Story tidak disediakan, sehingga batas durasi Status 90 detik tidak berlaku.
 - Catatan: batas 2 GiB di antarmuka dan konfigurasi bucket tidak menjamin unggahan 2 GiB berhasil. Plan/provider Supabase dan jalur resumable/TUS masih harus mendukungnya; kode unggah saat ini tetap memakai upload standar.
+
+
+## Resumable upload (TUS)
+CRYZEN uses Supabase Storage's TUS resumable upload endpoint for large attachments, with 6 MiB chunks, retry delays, and upload progress. Supabase recommends resumable uploads for files above 6 MB. The configured project must support a 2 GiB bucket/object limit; verify the Storage plan/project limit in the Supabase dashboard before promising 2 GiB uploads. TUS upload URLs are temporary (up to 24 hours), so interrupted uploads may need a new session if they expire.
