@@ -20,8 +20,9 @@ Register an account, then run this in Supabase SQL Editor (replace the email):
 - Landing page and responsive styles are in place.
 - Supabase auth and a basic direct-message screen are wired to the schema.
 - New profiles default to pending approval.
-- Schema includes private conversations, group tables, file storage and private-call signaling.
-- The current browser call UI is a prototype. Reliable production voice/video needs TURN infrastructure and hardened signaling; group calling still needs a media service.
+- Schema includes private conversations, group tables, chat-scoped private file storage, and private-call signaling.
+- One-to-one calls use WebRTC with optional server-issued Coturn credentials from a Supabase Edge Function.
+- Group voice/video call UI is integrated with LiveKit; deploy its token Edge Function and configure a LiveKit service before it can connect.
 - Never put a Supabase service-role key in browser code. Only use the anon/public key in Vite.
 
 
