@@ -21,7 +21,7 @@ Register an account, then run this in Supabase SQL Editor (replace the email):
 - Supabase auth and a basic direct-message screen are wired to the schema.
 - New profiles default to pending approval.
 - Schema includes private conversations, group tables, file storage and private-call signaling.
-- The current browser call UI is a prototype. Reliable production voice/video needs TURN infrastructure and hardened signaling; group calling and admin approval controls still need frontend implementation.
+- The current browser call UI is a prototype. Reliable production voice/video needs TURN infrastructure and hardened signaling; group calling still needs a media service.
 - Never put a Supabase service-role key in browser code. Only use the anon/public key in Vite.
 
 
@@ -39,4 +39,8 @@ Antarmuka CRYZEN membatasi ukuran file per lampiran hingga 2 GiB (2,147,483,648 
 
 
 ## Resumable upload (TUS)
-CRYZEN uses Supabase Storage's TUS resumable upload endpoint for large attachments, with 6 MiB chunks, retry delays, and upload progress. Supabase recommends resumable uploads for files above 6 MB. The configured project must support a 2 GiB bucket/object limit; verify the Storage plan/project limit in the Supabase dashboard before promising 2 GiB uploads. TUS upload URLs are temporary (up to 24 hours), so interrupted uploads may need a new session if they expire.
+CRYZEN uses Supabase Storage's TUS resumable upload endpoint for large attachments, with 6 MiB chunks, retry delays, and upload progress. Supabase recommends resumable uploads for files above 6 MB. The configured project must support a 2 GiB bucket/object limit; verify the Storage plan/project limit in the Supabase dashboard before promising 2 GiB uploads. The app stores object paths in message rows and creates one-hour signed URLs when a conversation is opened; it refreshes these URLs periodically. TUS sessions are temporary and must be resumed before their provider expiry.
+
+
+## Private attachment access
+New uploads are stored under a chat-scoped object path: user ID / private-or-group / conversation-or-group ID / file. Storage RLS only permits the uploader to add files and permits reads only to approved members of the matching conversation or group. Message rows store the object path rather than a long-lived signed URL. Apply `supabase/patch_secure_attachments.sql` to an existing Supabase project; fresh projects can run the updated `schema.sql`.
