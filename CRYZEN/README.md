@@ -27,3 +27,12 @@ Register an account, then run this in Supabase SQL Editor (replace the email):
 
 ## Lampiran hingga 2 GB
 Antarmuka CRYZEN membatasi ukuran file per lampiran hingga 2 GiB (2,147,483,648 byte). Bucket Supabase `cryzen-files` juga dikonfigurasi ke batas tersebut pada `schema.sql` dan `patch_group_chat.sql`. Dukungan nyata tetap bergantung pada batas unggahan proyek/plan Supabase; unggahan file besar perlu resumable upload/TUS agar andal.
+
+
+## Aturan pengiriman media (CRYZEN)
+- Dokumen: maksimal 2 GiB per file. Foto/video yang dipilih lewat menu Dokumen dikirim sebagai file asli tanpa kompresi oleh fitur media.
+- Media biasa: maksimal 100 foto/video dalam satu pemilihan/pengiriman; setiap item dikirim sebagai pesan lampiran tersendiri.
+- Foto media biasa: browser mencoba mengecilkan foto menjadi JPEG dengan sisi terpanjang maksimal 1920 px dan kualitas 78%; GIF dilewatkan agar animasinya tetap terjaga. Jika browser gagal memproses foto, file asli dikirim.
+- Video media biasa: batas 100 MB untuk koneksi yang terdeteksi cepat atau 64 MB untuk koneksi yang terdeteksi lambat (deteksi memakai Network Information API bila tersedia; jika tidak tersedia, default 100 MB).
+- Fitur Status/Story tidak disediakan, sehingga batas durasi Status 90 detik tidak berlaku.
+- Catatan: batas 2 GiB di antarmuka dan konfigurasi bucket tidak menjamin unggahan 2 GiB berhasil. Plan/provider Supabase dan jalur resumable/TUS masih harus mendukungnya; kode unggah saat ini tetap memakai upload standar.
