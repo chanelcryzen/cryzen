@@ -1,0 +1,31 @@
+name: CRYZEN build check
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "CRYZEN/**"
+      - ".github/workflows/cryzen-build.yml"
+  pull_request:
+    paths:
+      - "CRYZEN/**"
+      - ".github/workflows/cryzen-build.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: CRYZEN
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build production bundle
+        run: npm run build
