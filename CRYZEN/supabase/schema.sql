@@ -201,6 +201,8 @@ with check (
     when (storage.foldername(name))[2]='group' then public.is_group_member(((storage.foldername(name))[3])::uuid)
     else false
   end
+  or exists(select 1 from public.messages msg where msg.attachment_path=storage.objects.name and public.is_conversation_member(msg.conversation_id))
+  or exists(select 1 from public.group_messages gm where gm.attachment_path=storage.objects.name and public.is_group_member(gm.group_id))
 );
 drop policy if exists "approved users read cryzen files" on storage.objects;
 create policy "approved users read cryzen files" on storage.objects for select to authenticated
