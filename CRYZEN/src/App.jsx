@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Upload } from 'tus-js-client';
 import { supabase } from './supabase';
 import LandingPage from './LandingPage';
 
@@ -12,7 +13,7 @@ export default function App() {
   const [groupName,setGroupName]=useState(''),[notice,setNotice]=useState('');
   const [incoming,setIncoming]=useState(null),[callState,setCallState]=useState('');
   const [pc,setPc]=useState(null),[localStream,setLocalStream]=useState(null),[remoteStream,setRemoteStream]=useState(null);
-  const [muted,setMuted]=useState(false),[cameraOff,setCameraOff]=useState(false);
+  const [muted,setMuted]=useState(false),[cameraOff,setCameraOff]=useState(false),[uploadProgress,setUploadProgress]=useState(null);
   const channelRef=useRef(null),peerRef=useRef(null),localRef=useRef(null),remoteRef=useRef(null),pendingIce=useRef([]);
 
   useEffect(()=>{
@@ -108,8 +109,35 @@ export default function App() {
     const file=mode==='media'&&original.type.startsWith('image/')?await compressPhoto(original):original;
     const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
     const path=session.user.id+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,8)+'-'+safeName;
-    const {error:uploadError}=await supabase.storage.from('cryzen-files').upload(path,file,{upsert:false});
-    if(uploadError)throw uploadError;
+    const {data:{session:authSession}}=await supabase.auth.getSession();
+    if(!authSession?.access_token)throw new Error('Sesi login berakhir. Silakan masuk kembali.');
+    const configuredUrl=import.meta.env.VITE_SUPABASE_URL;
+    if(!configuredUrl)throw new Error('URL Supabase belum dikonfigurasi.');
+    const projectId=new URL(configuredUrl).hostname.split('.')[0];
+    const endpoint=`https://${projectId}.storage.supabase.co/storage/v1/upload/resumable`;
+    await new Promise((resolve,reject)=>{
+      const upload=new Upload(file,{
+        endpoint,
+        retryDelays:[0,3000,5000,10000,20000],
+        headers:{authorization:`Bearer ${authSession.access_token}`,apikey:import.meta.env.VITE_SUPABASE_ANON_KEY},
+        uploadDataDuringCreation:true,
+        removeFingerprintOnSuccess:true,
+        chunkSize:6*1024*1024,
+        metadata:{bucketName:'cryzen-files',objectName:path,contentType:file.type||'application/octet-stream',cacheControl:'3600'},
+        onError:reject,
+        onProgress:(bytesUploaded,bytesTotal)=>{
+          const percent=Math.round(bytesUploaded/bytesTotal*100);
+          setUploadProgress({name:original.name,percent});
+          setNotice('Mengunggah '+original.name+' · '+percent+'%');
+        },
+        onSuccess:resolve
+      });
+      upload.findPreviousUploads().then(previous=>{
+        if(previous.length)upload.resumeFromPreviousUpload(previous[0]);
+        upload.start();
+      }).catch(reject);
+    });
+    setUploadProgress(null);
     const {data:signed,error:signedError}=await supabase.storage.from('cryzen-files').createSignedUrl(path,60*60*24*7);
     if(signedError)throw signedError;
     const payload=chatType==='group'?{group_id:selected.id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:original.name}:{conversation_id:selected.conversation_id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:original.name};
@@ -131,7 +159,7 @@ export default function App() {
     setNotice('Mengirim '+files.length+' item…');
     for(let i=0;i<files.length;i++){
       try{await uploadOneAttachment(files[i],mode);setNotice('Mengirim '+(i+1)+'/'+files.length+' item…')}
-      catch(err){setNotice('Gagal mengirim '+files[i].name+': '+err.message);return}
+      catch(err){setUploadProgress(null);setNotice('Gagal mengirim '+files[i].name+': '+err.message);return}
     }
     setNotice(files.length+' item berhasil dikirim.');
   }
