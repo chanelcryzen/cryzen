@@ -48,3 +48,13 @@ New uploads are stored under a chat-scoped object path: user ID / private-or-gro
 
 ## Online presence and notifications
 Approved members publish ephemeral online presence through Supabase Realtime Presence. CRYZEN also listens for new private/group messages and can show browser notifications after the user grants notification permission. Notifications depend on the browser tab/session being active and browser notification support; they are not push notifications when the site is fully closed.
+
+
+## TURN relay for reliable 1:1 calls
+A Supabase Edge Function at `supabase/functions/turn-credentials/index.ts` issues one-hour Coturn REST credentials only to approved members. Deploy it with Supabase CLI and configure server-side secrets (never put the shared secret in Vite/browser variables):
+
+```sh
+supabase functions deploy turn-credentials
+supabase secrets set TURN_URLS="turn:your-turn-host:3478?transport=udp,turn:your-turn-host:3478?transport=tcp, turns:your-turn-host:5349?transport=tcp" TURN_SHARED_SECRET="YOUR_COTURN_STATIC_AUTH_SECRET"
+```
+Replace the example host and secret with credentials from a TURN provider you control. Until configured, calls fall back to STUN and may fail on restrictive networks. Group calls still require a separate SFU service and are not enabled by this TURN function.
