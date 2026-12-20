@@ -58,3 +58,13 @@ supabase functions deploy turn-credentials
 supabase secrets set TURN_URLS="turn:your-turn-host:3478?transport=udp,turn:your-turn-host:3478?transport=tcp, turns:your-turn-host:5349?transport=tcp" TURN_SHARED_SECRET="YOUR_COTURN_STATIC_AUTH_SECRET"
 ```
 Replace the example host and secret with credentials from a TURN provider you control. Until configured, calls fall back to STUN and may fail on restrictive networks. Group calls still require a separate SFU service and are not enabled by this TURN function.
+
+
+## Group voice/video calls (LiveKit)
+The group call UI uses LiveKit's SFU. Deploy the token function and configure server-side secrets:
+
+```sh
+supabase functions deploy livekit-token
+supabase secrets set LIVEKIT_URL="wss://your-livekit-host" LIVEKIT_API_KEY="YOUR_API_KEY" LIVEKIT_API_SECRET="YOUR_API_SECRET"
+```
+Use credentials from a LiveKit Cloud project or your own LiveKit server. The function verifies the user's approved account and group membership before issuing a one-hour room token. Never put the LiveKit API secret in browser environment variables. Until these secrets are configured and the function is deployed, group calls will show a service-not-configured message.
