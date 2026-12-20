@@ -7,14 +7,15 @@ export default function App() {
   const [session,setSession]=useState(null),[profile,setProfile]=useState(null);
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[name,setName]=useState('');
   const [showAuth,setShowAuth]=useState(false),[register,setRegister]=useState(false);
-  const [users,setUsers]=useState([]),[pendingUsers,setPendingUsers]=useState([]),[groups,setGroups]=useState([]);
+  const [users,setUsers]=useState([]),[pendingUsers,setPendingUsers]=useState([]),[groups,setGroups]=useState([]),[onlineUsers,setOnlineUsers]=useState([]),[notificationPermission,setNotificationPermission]=useState(typeof Notification==='undefined'?'unsupported':Notification.permission);
   const [selected,setSelected]=useState(null),[chatType,setChatType]=useState('private');
   const [messages,setMessages]=useState([]),[draft,setDraft]=useState(''),[search,setSearch]=useState('');
   const [groupName,setGroupName]=useState(''),[notice,setNotice]=useState('');
   const [incoming,setIncoming]=useState(null),[callState,setCallState]=useState('');
   const [pc,setPc]=useState(null),[localStream,setLocalStream]=useState(null),[remoteStream,setRemoteStream]=useState(null);
   const [muted,setMuted]=useState(false),[cameraOff,setCameraOff]=useState(false),[uploadProgress,setUploadProgress]=useState(null);
-  const channelRef=useRef(null),peerRef=useRef(null),localRef=useRef(null),remoteRef=useRef(null),pendingIce=useRef([]);
+  const channelRef=useRef(null),peerRef=useRef(null),localRef=useRef(null),remoteRef=useRef(null),pendingIce=useRef([]),selectedRef=useRef(null),chatTypeRef=useRef('private');
+  selectedRef.current=selected;chatTypeRef.current=chatType;
 
   useEffect(()=>{
     if(!supabase)return;
@@ -23,6 +24,41 @@ export default function App() {
     return ()=>subscription.unsubscribe();
   },[]);
   useEffect(()=>{if(session)loadProfile();else{setProfile(null);setUsers([]);setGroups([])}},[session]);
+  useEffect(()=>{
+    if(!session||!profile||(profile.status!=='approved'&&profile.role!=='admin')){setOnlineUsers([]);return}
+    const channel=supabase.channel('cryzen-presence',{config:{presence:{key:session.user.id}}});
+    channel.on('presence',{event:'sync'},()=>setOnlineUsers(Object.keys(channel.presenceState())));
+    channel.subscribe(status=>{if(status==='SUBSCRIBED')channel.track({user_id:session.user.id,display_name:profile.full_name||profile.email||'Anggota',online_at:new Date().toISOString()})});
+    return ()=>{supabase.removeChannel(channel)};
+  },[session,profile]);
+  useEffect(()=>{
+    if(!session||!profile||(profile.status!=='approved'&&profile.role!=='admin'))return;
+    const channel=supabase.channel('cryzen-inbox-'+session.user.id)
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'messages'},async p=>{
+        if(p.new.sender_id===session.user.id)return;
+        const {data:conversation}=await supabase.from('conversations').select('id,user1,user2').eq('id',p.new.conversation_id).maybeSingle();
+        if(!conversation||![conversation.user1,conversation.user2].includes(session.user.id))return;
+        if(chatTypeRef.current==='private'&&selectedRef.current?.conversation_id===p.new.conversation_id)return;
+        const body=p.new.content||p.new.attachment_name||'Lampiran baru';
+        if(typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification('Pesan baru · CRYZEN',{body});
+        setNotice('Pesan baru masuk: '+body.slice(0,70));
+      })
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'group_messages'},async p=>{
+        if(p.new.sender_id===session.user.id)return;
+        const {data:membership}=await supabase.from('group_members').select('group_id').eq('group_id',p.new.group_id).eq('user_id',session.user.id).maybeSingle();
+        if(!membership)return;
+        if(chatTypeRef.current==='group'&&selectedRef.current?.id===p.new.group_id)return;
+        const body=p.new.content||p.new.attachment_name||'Lampiran baru';
+        if(typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification('Pesan grup baru · CRYZEN',{body});
+        setNotice('Pesan grup baru masuk: '+body.slice(0,70));
+      }).subscribe();
+    return ()=>{supabase.removeChannel(channel)};
+  },[session,profile]);
+  async function enableNotifications(){
+    if(typeof Notification==='undefined'){setNotificationPermission('unsupported');setNotice('Browser ini tidak mendukung notifikasi desktop.');return}
+    const permission=await Notification.requestPermission();setNotificationPermission(permission);
+    setNotice(permission==='granted'?'Notifikasi CRYZEN diaktifkan.':'Izin notifikasi tidak diberikan.');
+  }
   async function loadProfile(){
     const {data,error}=await supabase.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
     if(error){setNotice(error.message);return} setProfile(data);
@@ -239,9 +275,9 @@ export default function App() {
   if(!session)return <main className="center"><form className="panel" onSubmit={authSubmit}><a onClick={()=>setShowAuth(false)}>← Kembali ke beranda</a><div className="logo">C</div><h1>CRYZEN</h1><p>CONNECT • CREATE • COMMUNITY</p>{register&&<input placeholder="Nama lengkap" value={name} onChange={e=>setName(e.target.value)} required/>}<input type="email" placeholder="Email" value={email} onChange={e=>setEmail(e.target.value)} required/><input type="password" placeholder="Kata sandi" value={password} onChange={e=>setPassword(e.target.value)} required/><button>{register?'Daftar':'Masuk'}</button><a onClick={()=>setRegister(!register)}>{register?'Sudah punya akun? Masuk':'Belum punya akun? Daftar'}</a>{notice&&<small>{notice}</small>}</form></main>;
   if(!profile)return <main className="center"><section className="panel"><h1>CRYZEN</h1><p>Memuat profil…</p></section></main>;
   if(profile.status!=='approved'&&profile.role!=='admin')return <main className="center"><section className="panel"><h1>{profile.status==='rejected'?'Pendaftaran ditolak':'Menunggu persetujuan'}</h1><p>{profile.status==='rejected'?'Silakan hubungi admin CRYZEN.':'Akun kamu sedang menunggu persetujuan admin.'}</p><button onClick={()=>supabase.auth.signOut()}>Keluar</button></section></main>;
-  return <main className="app"><header><div className="brand">CRYZEN<span> / COMMUNITY</span></div><button className="ghost" onClick={()=>supabase.auth.signOut()}>Keluar</button></header>
-    <div className="layout"><aside className="panel sidebar"><h2>Chat</h2><h3>Anggota</h3>{profile.role==='admin'&&<section className="admin-queue"><h3>Persetujuan ({pendingUsers.length})</h3>{pendingUsers.map(u=><div className="pending-user" key={u.id}><span>{u.full_name||u.email||'Pendaftar'}</span><div><button onClick={()=>reviewMember(u.id,'approved')}>Terima</button><button className="ghost" onClick={()=>reviewMember(u.id,'rejected')}>Tolak</button></div></div>)}</section>}{users.map(u=><button className="user" key={u.id} onClick={()=>openChat(u)}>{u.full_name||u.name||u.email||'Anggota'}</button>)}<h3>Grup</h3>{groups.map(g=><button className="user" key={g.id} onClick={()=>openGroup(g)}>👥 {g.name}</button>)}<form className="new-group" onSubmit={createGroup}><input value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Nama grup baru"/><button disabled={!groupName.trim()}>＋ Buat grup</button></form></aside>
-    <section className="panel chat"><div className="chat-heading"><div><h2>{selected?(selected.full_name||selected.name||selected.name||'Chat'):'Pesan'}</h2><small>{selected?(chatType==='group'?'Grup CRYZEN':'Chat pribadi'):'Pilih anggota atau grup'}</small></div>{selected&&chatType==='group'&&<button className="ghost" onClick={addAllApprovedMembers}>＋ Tambah anggota</button>}</div>
+  return <main className="app"><header><div className="brand">CRYZEN<span> / COMMUNITY</span></div><div className="header-actions"><button className="ghost" onClick={enableNotifications}>{notificationPermission==="granted"?"Notifikasi aktif":"Aktifkan notifikasi"}</button><button className="ghost" onClick={()=>supabase.auth.signOut()}>Keluar</button></div></header>
+    <div className="layout"><aside className="panel sidebar"><h2>Chat</h2><h3>Anggota</h3>{profile.role==='admin'&&<section className="admin-queue"><h3>Persetujuan ({pendingUsers.length})</h3>{pendingUsers.map(u=><div className="pending-user" key={u.id}><span>{u.full_name||u.email||'Pendaftar'}</span><div><button onClick={()=>reviewMember(u.id,'approved')}>Terima</button><button className="ghost" onClick={()=>reviewMember(u.id,'rejected')}>Tolak</button></div></div>)}</section>}{users.map(u=><button className="user" key={u.id} onClick={()=>openChat(u)}>{u.full_name||u.name||u.email||'Anggota'}<small className={onlineUsers.includes(u.id)?'presence-online':'presence-offline'}>{onlineUsers.includes(u.id)?'● Online':'○ Offline'}</small></button>)}<h3>Grup</h3>{groups.map(g=><button className="user" key={g.id} onClick={()=>openGroup(g)}>👥 {g.name}</button>)}<form className="new-group" onSubmit={createGroup}><input value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Nama grup baru"/><button disabled={!groupName.trim()}>＋ Buat grup</button></form></aside>
+    <section className="panel chat"><div className="chat-heading"><div><h2>{selected?(selected.full_name||selected.name||selected.name||'Chat'):'Pesan'}</h2><small>{selected?(chatType==='group'?'Grup CRYZEN':(onlineUsers.includes(selected.id)?'Online':'Offline')):'Pilih anggota atau grup'}</small></div>{selected&&chatType==='group'&&<button className="ghost" onClick={addAllApprovedMembers}>＋ Tambah anggota</button>}</div>
       {!selected?<p className="hint">Pilih anggota atau grup untuk mulai mengobrol.</p>:<><input className="search-messages" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cari pesan…"/><div className="messages">{visibleMessages.map(m=><div className={'bubble '+(m.sender_id===session.user.id?'mine':'')} key={m.id}>{m.content&&<div>{m.content}</div>}{m.attachment_url&&(/\.(png|jpe?g|gif|webp)$/i.test(m.attachment_name||'')?<a className="image-attachment" href={m.attachment_url} target="_blank" rel="noreferrer"><img src={m.attachment_url} alt={m.attachment_name||'Foto'} /><span>{m.attachment_name}</span></a>:<a href={m.attachment_url} target="_blank" rel="noreferrer">📎 {m.attachment_name||'Buka lampiran'}</a>)}<small>{new Date(m.created_at).toLocaleString('id-ID',{hour:'2-digit',minute:'2-digit'})}</small></div>)}</div><div className="callbar">{chatType==='private'?<><button onClick={()=>startCall(false)}>☎ Suara</button><button onClick={()=>startCall(true)}>▣ Video</button></>:<span className="hint">Panggilan grup: menunggu integrasi layanan media.</span>}{callState&&<span>{callState}</span>}</div><form className="send" onSubmit={sendMessage}><label className="attach-button" title="Kirim hingga 100 foto/video">▧ Media<input type="file" accept="image/*,video/*" multiple onChange={e=>uploadAttachment(e,'media')} hidden/></label><label className="attach-button document-button" title="Kirim dokumen hingga 2 GB per file">＋ Dokumen<input type="file" multiple onChange={e=>uploadAttachment(e,'document')} hidden/></label><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Tulis pesan…"/><button>Kirim</button></form></>}</section></div>
     {incoming&&<div className="modal"><section className="panel"><h3>Panggilan {incoming.signal.media==='video'?'video':'suara'} masuk</h3><p>Anggota sedang menghubungi kamu.</p><button onClick={answerCall}>Terima</button><button className="ghost" onClick={()=>{supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'reject'}});setIncoming(null)}}>Tolak</button></section></div>}
     {callState&&<div className="videos"><video autoPlay playsInline muted ref={el=>{if(el&&localStream)el.srcObject=localStream}}/><video autoPlay playsInline ref={el=>{if(el&&remoteStream)el.srcObject=remoteStream}}/><div className="call-controls"><button className="ghost" onClick={toggleMute}>{muted?'Aktifkan mic':'Mute mic'}</button>{localStream?.getVideoTracks().length>0&&<button className="ghost" onClick={toggleCamera}>{cameraOff?'Aktifkan kamera':'Matikan kamera'}</button>}<button onClick={hangup}>Akhiri panggilan</button></div></div>}
