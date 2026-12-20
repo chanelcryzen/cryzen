@@ -3,7 +3,7 @@
 ## Stack
 - React + Vite
 - Supabase Auth, Postgres, Realtime and Storage
-- WebRTC browser calling prototype (private calls only at this stage)
+- WebRTC one-to-one calls and LiveKit group voice/video calls
 
 ## Run locally
 1. Install Node.js LTS.
