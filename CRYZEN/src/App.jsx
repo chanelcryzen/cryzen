@@ -221,11 +221,17 @@ export default function App() {
     }
     setNotice(files.length+' item berhasil dikirim.');
   }
+  async function getIceServers(){
+    const fallback=[{urls:'stun:stun.l.google.com:19302'}];
+    const {data,error}=await supabase.functions.invoke('turn-credentials');
+    if(error||!data?.iceServers?.length){setNotice('TURN belum tersedia; panggilan memakai STUN dan mungkin gagal pada sebagian jaringan.');return fallback}
+    return [...fallback,...data.iceServers];
+  }
   async function startCall(video){
     if(chatType!=='private'||!selected?.conversation_id){setNotice('Panggilan grup akan diaktifkan setelah layanan panggilan grup terhubung.');return}
     try{
       const stream=await navigator.mediaDevices.getUserMedia({audio:true,video});
-      const peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+      const peer=new RTCPeerConnection({iceServers:await getIceServers()});
       peerRef.current=peer;activeCallRef.current={conversation_id:selected.conversation_id,peer_id:selected.id};localRef.current=stream;setPc(peer);setLocalStream(stream);
       stream.getTracks().forEach(t=>peer.addTrack(t,stream));
       peer.ontrack=e=>{remoteRef.current=e.streams[0];setRemoteStream(e.streams[0])};
