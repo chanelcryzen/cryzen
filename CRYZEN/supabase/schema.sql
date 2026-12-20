@@ -43,6 +43,7 @@ create table if not exists public.messages (
   sender_id uuid not null references public.profiles(id) on delete cascade,
   content text not null default '',
   attachment_url text,
+  attachment_path text,
   attachment_name text,
   created_at timestamptz not null default now()
 );
@@ -72,6 +73,9 @@ create table if not exists public.group_messages (
   attachment_name text,
   created_at timestamptz not null default now()
 );
+
+alter table public.messages add column if not exists attachment_path text;
+alter table public.group_messages add column if not exists attachment_path text;
 
 -- Private call signaling. A production deployment should add a TURN server
 -- and a trusted server-side token/signaling service for reliable calling.
@@ -188,10 +192,27 @@ on conflict (id) do update set file_size_limit=2147483648;
 
 drop policy if exists "approved users upload cryzen files" on storage.objects;
 create policy "approved users upload cryzen files" on storage.objects for insert to authenticated
-with check(bucket_id='cryzen-files' and public.is_approved_user());
+with check (
+  bucket_id='cryzen-files'
+  and public.is_approved_user()
+  and (storage.foldername(name))[1]=auth.uid()::text
+  and case
+    when (storage.foldername(name))[2]='private' then public.is_conversation_member(((storage.foldername(name))[3])::uuid)
+    when (storage.foldername(name))[2]='group' then public.is_group_member(((storage.foldername(name))[3])::uuid)
+    else false
+  end
+);
 drop policy if exists "approved users read cryzen files" on storage.objects;
 create policy "approved users read cryzen files" on storage.objects for select to authenticated
-using(bucket_id='cryzen-files' and public.is_approved_user());
+using (
+  bucket_id='cryzen-files'
+  and public.is_approved_user()
+  and case
+    when (storage.foldername(name))[2]='private' then public.is_conversation_member(((storage.foldername(name))[3])::uuid)
+    when (storage.foldername(name))[2]='group' then public.is_group_member(((storage.foldername(name))[3])::uuid)
+    else false
+  end
+);
 
 -- After registering your own account, run this once to make it the first admin:
 -- update public.profiles set role='admin', status='approved' where email='YOUR_EMAIL_HERE';
