@@ -46,6 +46,21 @@ export default function App() {
       setNotice(error?error.message:'Pendaftaran terkirim. Tunggu persetujuan admin.');
     }else{const {error}=await supabase.auth.signInWithPassword({email,password});if(error)setNotice(error.message)}
   }
+  async function hydrateAttachmentMessages(rows){
+    return Promise.all((rows||[]).map(async message=>{
+      if(!message.attachment_path)return message;
+      const {data,error}=await supabase.storage.from('cryzen-files').createSignedUrl(message.attachment_path,60*60);
+      return {...message,attachment_url:error?null:data?.signedUrl||null,attachment_error:error?.message||null};
+    }));
+  }
+  async function refreshOpenChatAttachments(){
+    if(!selected)return;
+    const table=chatType==='group'?'group_messages':'messages';
+    const key=chatType==='group'?'group_id':'conversation_id';
+    const id=chatType==='group'?selected.id:selected.conversation_id;
+    const {data,error}=await supabase.from(table).select('*').eq(key,id).order('created_at');
+    if(!error)setMessages(await hydrateAttachmentMessages(data||[]));
+  }
   async function cleanupChat(){
     if(channelRef.current){await supabase.removeChannel(channelRef.current);channelRef.current=null}
     setSelected(null);setMessages([]);
@@ -59,16 +74,21 @@ export default function App() {
     if(!conv){const {data:newConv,error:createError}=await supabase.from('conversations').insert({user1:uid,user2:user.id}).select().single();if(createError){setNotice(createError.message);return}conv=newConv}
     setSelected({...user,conversation_id:conv.id});
     const {data}=await supabase.from('messages').select('*').eq('conversation_id',conv.id).order('created_at');
-    setMessages(data||[]);
-    channelRef.current=supabase.channel('private-chat-'+conv.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:'conversation_id=eq.'+conv.id},p=>setMessages(m=>m.some(x=>x.id===p.new.id)?m:m.concat(p.new))).subscribe();
+    setMessages(await hydrateAttachmentMessages(data||[]));
+    channelRef.current=supabase.channel('private-chat-'+conv.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:'conversation_id=eq.'+conv.id},async p=>{const [row]=await hydrateAttachmentMessages([p.new]);setMessages(m=>m.some(x=>x.id===row.id)?m:m.concat(row))}).subscribe();
   }
   async function openGroup(group){
     if(channelRef.current){await supabase.removeChannel(channelRef.current);channelRef.current=null}
     setChatType('group');setSelected(group);setMessages([]);
     const {data}=await supabase.from('group_messages').select('*').eq('group_id',group.id).order('created_at');
-    setMessages(data||[]);
-    channelRef.current=supabase.channel('group-chat-'+group.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'group_messages',filter:'group_id=eq.'+group.id},p=>setMessages(m=>m.some(x=>x.id===p.new.id)?m:m.concat(p.new))).subscribe();
+    setMessages(await hydrateAttachmentMessages(data||[]));
+    channelRef.current=supabase.channel('group-chat-'+group.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'group_messages',filter:'group_id=eq.'+group.id},async p=>{const [row]=await hydrateAttachmentMessages([p.new]);setMessages(m=>m.some(x=>x.id===row.id)?m:m.concat(row))}).subscribe();
   }
+  useEffect(()=>{
+    if(!selected)return;
+    const timer=setInterval(()=>refreshOpenChatAttachments(),50*60*1000);
+    return ()=>clearInterval(timer);
+  },[selected?.id,selected?.conversation_id,chatType]);
   async function createGroup(e){
     e.preventDefault();if(!groupName.trim())return;
     const {data,error}=await supabase.from('groups').insert({name:groupName.trim(),created_by:session.user.id}).select().single();
@@ -108,7 +128,10 @@ export default function App() {
   async function uploadOneAttachment(original,mode){
     const file=mode==='media'&&original.type.startsWith('image/')?await compressPhoto(original):original;
     const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
-    const path=session.user.id+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,8)+'-'+safeName;
+    const chatId=chatType==='group'?selected.id:selected.conversation_id;
+    const resumeKey='cryzen-upload:'+session.user.id+':'+chatType+':'+chatId+':'+file.name+':'+file.size+':'+file.lastModified;
+    let path=localStorage.getItem(resumeKey);
+    if(!path){path=session.user.id+'/'+(chatType==='group'?'group':'private')+'/'+chatId+'/'+file.lastModified+'-'+file.size+'-'+Date.now()+'-'+safeName;localStorage.setItem(resumeKey,path);}
     const {data:{session:authSession}}=await supabase.auth.getSession();
     if(!authSession?.access_token)throw new Error('Sesi login berakhir. Silakan masuk kembali.');
     const configuredUrl=import.meta.env.VITE_SUPABASE_URL;
@@ -138,9 +161,8 @@ export default function App() {
       }).catch(reject);
     });
     setUploadProgress(null);
-    const {data:signed,error:signedError}=await supabase.storage.from('cryzen-files').createSignedUrl(path,60*60*24*7);
-    if(signedError)throw signedError;
-    const payload=chatType==='group'?{group_id:selected.id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:original.name}:{conversation_id:selected.conversation_id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:original.name};
+    localStorage.removeItem(resumeKey);
+    const payload=chatType==='group'?{group_id:selected.id,sender_id:session.user.id,content:'',attachment_path:path,attachment_name:original.name}:{conversation_id:selected.conversation_id,sender_id:session.user.id,content:'',attachment_path:path,attachment_name:original.name};
     const {error}=await supabase.from(chatType==='group'?'group_messages':'messages').insert(payload);
     if(error)throw error;
   }
