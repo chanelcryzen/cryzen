@@ -142,7 +142,7 @@ with check(public.is_approved_user() and sender_id=auth.uid() and public.is_conv
 
 drop policy if exists "approved users read groups" on public.groups;
 create policy "approved users read groups" on public.groups for select to authenticated
-using(public.is_approved_user() and public.is_group_member(id));
+using(public.is_approved_user() and (public.is_group_member(id) or created_by=auth.uid()));
 drop policy if exists "approved users create groups" on public.groups;
 create policy "approved users create groups" on public.groups for insert to authenticated
 with check(public.is_approved_user() and created_by=auth.uid());
