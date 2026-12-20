@@ -15,6 +15,11 @@ set attachment_path=regexp_replace(split_part(attachment_url,'?',1), '^.*/storag
 where attachment_path is null
   and attachment_url like '%/storage/v1/object/sign/cryzen-files/%';
 
+-- Let a group creator read the new group long enough to add their owner membership.
+drop policy if exists "approved users read groups" on public.groups;
+create policy "approved users read groups" on public.groups for select to authenticated
+using(public.is_approved_user() and (public.is_group_member(id) or created_by=auth.uid()));
+
 -- Keep the bucket private and allow only chat-scoped object paths.
 update storage.buckets
 set public=false, file_size_limit=2147483648
