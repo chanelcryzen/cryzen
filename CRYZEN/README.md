@@ -44,3 +44,7 @@ CRYZEN uses Supabase Storage's TUS resumable upload endpoint for large attachmen
 
 ## Private attachment access
 New uploads are stored under a chat-scoped object path: user ID / private-or-group / conversation-or-group ID / file. Storage RLS only permits the uploader to add files and permits reads only to approved members of the matching conversation or group. Message rows store the object path rather than a long-lived signed URL. Apply `supabase/patch_secure_attachments.sql` to an existing Supabase project; fresh projects can run the updated `schema.sql`.
+
+
+## Online presence and notifications
+Approved members publish ephemeral online presence through Supabase Realtime Presence. CRYZEN also listens for new private/group messages and can show browser notifications after the user grants notification permission. Notifications depend on the browser tab/session being active and browser notification support; they are not push notifications when the site is fully closed.
