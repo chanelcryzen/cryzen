@@ -171,7 +171,7 @@ create policy "call participants read signals" on public.call_signals for select
 using(public.is_approved_user() and (sender_id=auth.uid() or recipient_id=auth.uid()));
 drop policy if exists "call participants send signals" on public.call_signals;
 create policy "call participants send signals" on public.call_signals for insert to authenticated
-with check(public.is_approved_user() and sender_id=auth.uid() and public.is_conversation_member(conversation_id) and exists(select 1 from public.conversations c where c.id=conversation_id and recipient_id in (c.user1,c.user2)));
+with check(public.is_approved_user() and sender_id=auth.uid() and recipient_id<>auth.uid() and public.is_conversation_member(conversation_id) and exists(select 1 from public.conversations c where c.id=conversation_id and recipient_id in (c.user1,c.user2)));
 
 -- Enable realtime for live chat and call signaling.
 do $$
