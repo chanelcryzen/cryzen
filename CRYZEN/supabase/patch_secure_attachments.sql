@@ -52,3 +52,8 @@ using (
     or exists(select 1 from public.group_messages gm where gm.attachment_path=storage.objects.name and public.is_group_member(gm.group_id))
   )
 );
+
+-- Harden private call signaling: only the other participant can receive a signal.
+drop policy if exists "call participants send signals" on public.call_signals;
+create policy "call participants send signals" on public.call_signals for insert to authenticated
+with check(public.is_approved_user() and sender_id=auth.uid() and recipient_id<>auth.uid() and public.is_conversation_member(conversation_id) and exists(select 1 from public.conversations c where c.id=conversation_id and recipient_id in (c.user1,c.user2)));
