@@ -14,7 +14,7 @@ export default function App() {
   const [incoming,setIncoming]=useState(null),[callState,setCallState]=useState('');
   const [pc,setPc]=useState(null),[localStream,setLocalStream]=useState(null),[remoteStream,setRemoteStream]=useState(null);
   const [muted,setMuted]=useState(false),[cameraOff,setCameraOff]=useState(false),[uploadProgress,setUploadProgress]=useState(null);
-  const channelRef=useRef(null),peerRef=useRef(null),localRef=useRef(null),remoteRef=useRef(null),pendingIce=useRef([]),selectedRef=useRef(null),chatTypeRef=useRef('private');
+  const channelRef=useRef(null),peerRef=useRef(null),localRef=useRef(null),remoteRef=useRef(null),pendingIce=useRef([]),selectedRef=useRef(null),chatTypeRef=useRef('private'),activeCallRef=useRef(null);
   selectedRef.current=selected;chatTypeRef.current=chatType;
 
   useEffect(()=>{
@@ -226,7 +226,7 @@ export default function App() {
     try{
       const stream=await navigator.mediaDevices.getUserMedia({audio:true,video});
       const peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
-      peerRef.current=peer;localRef.current=stream;setPc(peer);setLocalStream(stream);
+      peerRef.current=peer;activeCallRef.current={conversation_id:selected.conversation_id,peer_id:selected.id};localRef.current=stream;setPc(peer);setLocalStream(stream);
       stream.getTracks().forEach(t=>peer.addTrack(t,stream));
       peer.ontrack=e=>{remoteRef.current=e.streams[0];setRemoteStream(e.streams[0])};
       peer.onicecandidate=e=>{if(e.candidate)supabase.from('call_signals').insert({conversation_id:selected.conversation_id,sender_id:session.user.id,recipient_id:selected.id,signal:{type:'ice',candidate:e.candidate}})};
@@ -241,7 +241,7 @@ export default function App() {
       const video=incoming.signal.media==='video';
       const stream=await navigator.mediaDevices.getUserMedia({audio:true,video});
       const peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
-      peerRef.current=peer;localRef.current=stream;setPc(peer);setLocalStream(stream);
+      peerRef.current=peer;activeCallRef.current={conversation_id:selected.conversation_id,peer_id:selected.id};localRef.current=stream;setPc(peer);setLocalStream(stream);
       stream.getTracks().forEach(t=>peer.addTrack(t,stream));
       peer.ontrack=e=>{remoteRef.current=e.streams[0];setRemoteStream(e.streams[0])};
       peer.onicecandidate=e=>{if(e.candidate)supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'ice',candidate:e.candidate}})};
@@ -258,14 +258,20 @@ export default function App() {
       const sig=p.new.signal||{};
       if(sig.type==='offer')setIncoming(p.new);
       if(sig.type==='answer'&&peerRef.current){try{await peerRef.current.setRemoteDescription({type:'answer',sdp:sig.sdp});setCallState('Panggilan tersambung');for(const c of pendingIce.current.splice(0)){try{await peerRef.current.addIceCandidate(c)}catch{}}}catch(e){setNotice('Koneksi panggilan gagal: '+e.message)}}
+      if(sig.type==='reject'){hangup(false);setNotice('Panggilan ditolak.')}
+      if(sig.type==='hangup'){hangup(false);setNotice('Panggilan telah diakhiri oleh anggota lain.')}
       if(sig.type==='ice'){if(peerRef.current?.remoteDescription){try{await peerRef.current.addIceCandidate(sig.candidate)}catch{}}else pendingIce.current.push(sig.candidate)}
     }).subscribe();
     return ()=>{supabase.removeChannel(ch)};
   },[session]);
-  function hangup(){
+  function hangup(notifyPeer=true){
+    const active=activeCallRef.current;
+    if(notifyPeer&&active&&session?.user?.id){
+      supabase.from('call_signals').insert({conversation_id:active.conversation_id,sender_id:session.user.id,recipient_id:active.peer_id,signal:{type:'hangup'}}).then(()=>{});
+    }
     if(peerRef.current)peerRef.current.close();
     if(localRef.current)localRef.current.getTracks().forEach(t=>t.stop());
-    peerRef.current=null;localRef.current=null;remoteRef.current=null;pendingIce.current=[];
+    peerRef.current=null;activeCallRef.current=null;localRef.current=null;remoteRef.current=null;pendingIce.current=[];
     setPc(null);setLocalStream(null);setRemoteStream(null);setCallState('');setIncoming(null);setMuted(false);setCameraOff(false);
   }
   function toggleMute(){const next=!muted;localStream?.getAudioTracks().forEach(t=>t.enabled=!next);setMuted(next)}
