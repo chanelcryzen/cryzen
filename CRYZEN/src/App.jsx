@@ -255,16 +255,16 @@ export default function App() {
     try{
       const video=incoming.signal.media==='video';
       const stream=await navigator.mediaDevices.getUserMedia({audio:true,video});
-      const peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
-      peerRef.current=peer;activeCallRef.current={conversation_id:selected.conversation_id,peer_id:selected.id};localRef.current=stream;setPc(peer);setLocalStream(stream);
+      const peer=new RTCPeerConnection({iceServers:await getIceServers()});
+      peerRef.current=peer;activeCallRef.current={conversation_id:incoming.conversation_id,peer_id:incoming.sender_id};localRef.current=stream;setPc(peer);setLocalStream(stream);
       stream.getTracks().forEach(t=>peer.addTrack(t,stream));
       peer.ontrack=e=>{remoteRef.current=e.streams[0];setRemoteStream(e.streams[0])};
       peer.onicecandidate=e=>{if(e.candidate)supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'ice',candidate:e.candidate}})};
       await peer.setRemoteDescription({type:'offer',sdp:incoming.signal.sdp});
+      for(const candidate of pendingIce.current.splice(0)){try{await peer.addIceCandidate(candidate)}catch{}}
       const answer=await peer.createAnswer();await peer.setLocalDescription(answer);
       const {error}=await supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'answer',sdp:answer.sdp}});
       if(error)throw error;setIncoming(null);setCallState('Panggilan tersambung');
-      for(const candidate of pendingIce.current.splice(0)){try{await peer.addIceCandidate(candidate)}catch{}}
     }catch(err){setNotice('Tidak dapat menerima panggilan: '+err.message);hangup()}
   }
   useEffect(()=>{
