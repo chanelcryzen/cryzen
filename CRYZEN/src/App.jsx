@@ -184,6 +184,7 @@ export default function App() {
         uploadDataDuringCreation:true,
         removeFingerprintOnSuccess:true,
         chunkSize:6*1024*1024,
+        fingerprint:()=>Promise.resolve('cryzen:'+path),
         metadata:{bucketName:'cryzen-files',objectName:path,contentType:file.type||'application/octet-stream',cacheControl:'3600'},
         onError:reject,
         onProgress:(bytesUploaded,bytesTotal)=>{
