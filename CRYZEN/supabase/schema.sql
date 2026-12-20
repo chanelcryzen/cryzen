@@ -183,8 +183,8 @@ end $$;
 
 -- Storage bucket for member uploads.
 insert into storage.buckets (id,name,public,file_size_limit)
-values ('cryzen-files','cryzen-files',false,52428800)
-on conflict (id) do nothing;
+values ('cryzen-files','cryzen-files',false,2147483648)
+on conflict (id) do update set file_size_limit=2147483648;
 
 drop policy if exists "approved users upload cryzen files" on storage.objects;
 create policy "approved users upload cryzen files" on storage.objects for insert to authenticated
