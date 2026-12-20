@@ -93,18 +93,47 @@ export default function App() {
     const {error}=await supabase.from(table).insert(payload);
     if(error)setNotice(error.message);else setDraft('');
   }
-  async function uploadAttachment(e){
-    const file=e.target.files&&e.target.files[0];e.target.value='';if(!file||!selected)return;
-    if(file.size>2*1024*1024*1024){setNotice('Ukuran file maksimal 2 GB. Pastikan layanan penyimpanan mendukung ukuran ini.');return}
+  async function compressPhoto(file){
+    if(!file.type.startsWith('image/')||file.type==='image/gif'||file.size<350*1024)return file;
+    try{
+      const bitmap=await createImageBitmap(file);
+      const scale=Math.min(1,1920/Math.max(bitmap.width,bitmap.height));
+      const canvas=document.createElement('canvas');canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close?.();
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.78));
+      return blob&&blob.size<file.size?new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg',lastModified:Date.now()}):file;
+    }catch{return file}
+  }
+  async function uploadOneAttachment(original,mode){
+    const file=mode==='media'&&original.type.startsWith('image/')?await compressPhoto(original):original;
     const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
-    const path=session.user.id+'/'+Date.now()+'-'+safeName;
+    const path=session.user.id+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,8)+'-'+safeName;
     const {error:uploadError}=await supabase.storage.from('cryzen-files').upload(path,file,{upsert:false});
-    if(uploadError){setNotice(uploadError.message);return}
+    if(uploadError)throw uploadError;
     const {data:signed,error:signedError}=await supabase.storage.from('cryzen-files').createSignedUrl(path,60*60*24*7);
-    if(signedError){setNotice(signedError.message);return}
-    const payload=chatType==='group'?{group_id:selected.id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:file.name}:{conversation_id:selected.conversation_id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:file.name};
+    if(signedError)throw signedError;
+    const payload=chatType==='group'?{group_id:selected.id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:original.name}:{conversation_id:selected.conversation_id,sender_id:session.user.id,content:'',attachment_url:signed.signedUrl,attachment_name:original.name};
     const {error}=await supabase.from(chatType==='group'?'group_messages':'messages').insert(payload);
-    if(error)setNotice(error.message);
+    if(error)throw error;
+  }
+  async function uploadAttachment(e,mode){
+    const files=Array.from(e.target.files||[]);e.target.value='';if(!files.length||!selected)return;
+    if(mode==='media'&&files.length>100){setNotice('Maksimal 100 foto/video dalam satu pengiriman.');return}
+    const maxDocument=2*1024*1024*1024;
+    const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
+    const slow=!!connection&&(/2g|3g/.test(connection.effectiveType||'')||(connection.downlink&&connection.downlink<1.5));
+    const maxVideo=(slow?64:100)*1024*1024;
+    for(const file of files){
+      if(mode==='document'&&file.size>maxDocument){setNotice('Dokumen maksimal 2 GB per file.');return}
+      if(mode==='media'&&!file.type.startsWith('image/')&&!file.type.startsWith('video/')){setNotice('Menu Media hanya menerima foto dan video. Gunakan Dokumen untuk jenis file lain.');return}
+      if(mode==='media'&&file.type.startsWith('video/')&&file.size>maxVideo){setNotice('Batas video media biasa untuk koneksi '+(slow?'lambat':'cepat')+' adalah '+(slow?'64':'100')+' MB. Kirim sebagai dokumen jika ingin mempertahankan file asli (maks. 2 GB).');return}
+    }
+    setNotice('Mengirim '+files.length+' item…');
+    for(let i=0;i<files.length;i++){
+      try{await uploadOneAttachment(files[i],mode);setNotice('Mengirim '+(i+1)+'/'+files.length+' item…')}
+      catch(err){setNotice('Gagal mengirim '+files[i].name+': '+err.message);return}
+    }
+    setNotice(files.length+' item berhasil dikirim.');
   }
   async function startCall(video){
     if(chatType!=='private'||!selected?.conversation_id){setNotice('Panggilan grup akan diaktifkan setelah layanan panggilan grup terhubung.');return}
@@ -163,7 +192,7 @@ export default function App() {
   return <main className="app"><header><div className="brand">CRYZEN<span> / COMMUNITY</span></div><button className="ghost" onClick={()=>supabase.auth.signOut()}>Keluar</button></header>
     <div className="layout"><aside className="panel sidebar"><h2>Chat</h2><h3>Anggota</h3>{profile.role==='admin'&&<section className="admin-queue"><h3>Persetujuan ({pendingUsers.length})</h3>{pendingUsers.map(u=><div className="pending-user" key={u.id}><span>{u.full_name||u.email||'Pendaftar'}</span><div><button onClick={()=>reviewMember(u.id,'approved')}>Terima</button><button className="ghost" onClick={()=>reviewMember(u.id,'rejected')}>Tolak</button></div></div>)}</section>}{users.map(u=><button className="user" key={u.id} onClick={()=>openChat(u)}>{u.full_name||u.name||u.email||'Anggota'}</button>)}<h3>Grup</h3>{groups.map(g=><button className="user" key={g.id} onClick={()=>openGroup(g)}>👥 {g.name}</button>)}<form className="new-group" onSubmit={createGroup}><input value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Nama grup baru"/><button disabled={!groupName.trim()}>＋ Buat grup</button></form></aside>
     <section className="panel chat"><div className="chat-heading"><div><h2>{selected?(selected.full_name||selected.name||selected.name||'Chat'):'Pesan'}</h2><small>{selected?(chatType==='group'?'Grup CRYZEN':'Chat pribadi'):'Pilih anggota atau grup'}</small></div>{selected&&chatType==='group'&&<button className="ghost" onClick={addAllApprovedMembers}>＋ Tambah anggota</button>}</div>
-      {!selected?<p className="hint">Pilih anggota atau grup untuk mulai mengobrol.</p>:<><input className="search-messages" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cari pesan…"/><div className="messages">{visibleMessages.map(m=><div className={'bubble '+(m.sender_id===session.user.id?'mine':'')} key={m.id}>{m.content&&<div>{m.content}</div>}{m.attachment_url&&(/\.(png|jpe?g|gif|webp)$/i.test(m.attachment_name||'')?<a className="image-attachment" href={m.attachment_url} target="_blank" rel="noreferrer"><img src={m.attachment_url} alt={m.attachment_name||'Foto'} /><span>{m.attachment_name}</span></a>:<a href={m.attachment_url} target="_blank" rel="noreferrer">📎 {m.attachment_name||'Buka lampiran'}</a>)}<small>{new Date(m.created_at).toLocaleString('id-ID',{hour:'2-digit',minute:'2-digit'})}</small></div>)}</div><div className="callbar">{chatType==='private'?<><button onClick={()=>startCall(false)}>☎ Suara</button><button onClick={()=>startCall(true)}>▣ Video</button></>:<span className="hint">Panggilan grup: menunggu integrasi layanan media.</span>}{callState&&<span>{callState}</span>}</div><form className="send" onSubmit={sendMessage}><label className="attach-button">＋<input type="file" onChange={uploadAttachment} hidden/></label><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Tulis pesan…"/><button>Kirim</button></form></>}</section></div>
+      {!selected?<p className="hint">Pilih anggota atau grup untuk mulai mengobrol.</p>:<><input className="search-messages" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Cari pesan…"/><div className="messages">{visibleMessages.map(m=><div className={'bubble '+(m.sender_id===session.user.id?'mine':'')} key={m.id}>{m.content&&<div>{m.content}</div>}{m.attachment_url&&(/\.(png|jpe?g|gif|webp)$/i.test(m.attachment_name||'')?<a className="image-attachment" href={m.attachment_url} target="_blank" rel="noreferrer"><img src={m.attachment_url} alt={m.attachment_name||'Foto'} /><span>{m.attachment_name}</span></a>:<a href={m.attachment_url} target="_blank" rel="noreferrer">📎 {m.attachment_name||'Buka lampiran'}</a>)}<small>{new Date(m.created_at).toLocaleString('id-ID',{hour:'2-digit',minute:'2-digit'})}</small></div>)}</div><div className="callbar">{chatType==='private'?<><button onClick={()=>startCall(false)}>☎ Suara</button><button onClick={()=>startCall(true)}>▣ Video</button></>:<span className="hint">Panggilan grup: menunggu integrasi layanan media.</span>}{callState&&<span>{callState}</span>}</div><form className="send" onSubmit={sendMessage}><label className="attach-button" title="Kirim hingga 100 foto/video">▧ Media<input type="file" accept="image/*,video/*" multiple onChange={e=>uploadAttachment(e,'media')} hidden/></label><label className="attach-button document-button" title="Kirim dokumen hingga 2 GB per file">＋ Dokumen<input type="file" multiple onChange={e=>uploadAttachment(e,'document')} hidden/></label><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Tulis pesan…"/><button>Kirim</button></form></>}</section></div>
     {incoming&&<div className="modal"><section className="panel"><h3>Panggilan {incoming.signal.media==='video'?'video':'suara'} masuk</h3><p>Anggota sedang menghubungi kamu.</p><button onClick={answerCall}>Terima</button><button className="ghost" onClick={()=>{supabase.from('call_signals').insert({conversation_id:incoming.conversation_id,sender_id:session.user.id,recipient_id:incoming.sender_id,signal:{type:'reject'}});setIncoming(null)}}>Tolak</button></section></div>}
     {callState&&<div className="videos"><video autoPlay playsInline muted ref={el=>{if(el&&localStream)el.srcObject=localStream}}/><video autoPlay playsInline ref={el=>{if(el&&remoteStream)el.srcObject=remoteStream}}/><div className="call-controls"><button className="ghost" onClick={toggleMute}>{muted?'Aktifkan mic':'Mute mic'}</button>{localStream?.getVideoTracks().length>0&&<button className="ghost" onClick={toggleCamera}>{cameraOff?'Aktifkan kamera':'Matikan kamera'}</button>}<button onClick={hangup}>Akhiri panggilan</button></div></div>}
     {notice&&<button className="toast" onClick={()=>setNotice('')}>{notice} ×</button>}</main>;
