@@ -98,15 +98,13 @@ $$;
 
 create or replace function public.is_conversation_member(cid uuid)
 returns boolean language sql stable security definer set search_path=public
-as $
-  select exists(select 1 from public.conversations c where c.id=cid and auth.uid() in (c.user1,c.user2));
-$;
+as $$1  select exists(select 1 from public.conversations c where c.id=cid and auth.uid() in (c.user1,c.user2));
+$$;
 
 create or replace function public.is_group_member(gid uuid)
 returns boolean language sql stable security definer set search_path=public
-as $
-  select exists(select 1 from public.group_members gm where gm.group_id=gid and gm.user_id=auth.uid());
-$;
+as $$1  select exists(select 1 from public.group_members gm where gm.group_id=gid and gm.user_id=auth.uid());
+$$;
 
 alter table public.profiles enable row level security;
 alter table public.conversations enable row level security;
